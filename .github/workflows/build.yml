@@ -1,28 +1,44 @@
-name: Build ESP-IDF Project
+name: Release ESP-IDF Project
 
 on:
   push:
-    branches: [ "main", "master" ]
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
 jobs:
-  build:
+  build-and-release:
     runs-on: ubuntu-latest
-    container: espressif/idf:latest
+    container: espressif/idf:v6.1
 
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
 
-    - name: Build with ESP-IDF
-      run: |
-        . $IDF_PATH/export.sh
-        cd Source
-        idf.py build
+      - name: Build and merge firmware
+        run: |
+          . $IDF_PATH/export.sh
+          cd Source
+          idf.py build
+          python -m esptool --chip esp32s3 merge_bin -o build/merged.bin --flash_mode dio --flash_freq 80m --flash_size 8MB 0x0 build/bootloader/bootloader.bin 0x10000 build/ESP32PP.bin 0x8000 build/partition_table/partition-table.bin 0xd000 build/ota_data_initial.bin
 
-    - name: Upload Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: firmware
-        path: |
-          Source/build/**/*.bin
-          Source/build/**/*.elf
-          Source/build/flasher_args.json
+      - name: Package release zip
+        run: |
+          cd Source
+          mkdir -p release_pkg
+          cp build/merged.bin \
+             build/ESP32PP.bin \
+             build/bootloader/bootloader.bin \
+             build/ota_data_initial.bin \
+             build/partition_table/partition-table.bin \
+             partitions.csv \
+             release_pkg/
+          python3 -c "import shutil; shutil.make_archive('${GITHUB_REF_NAME}', 'zip', 'release_pkg')"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Source/${{ github.ref_name }}.zip
+          generate_release_notes: true
